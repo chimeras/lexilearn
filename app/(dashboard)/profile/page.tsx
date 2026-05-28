@@ -6,26 +6,31 @@ import { useEffect, useState } from 'react';
 import StatsCard from '@/components/dashboard/StatsCard';
 import { getLevelInfo } from '@/lib/levels';
 import { useAuth } from '@/components/providers/AuthProvider';
-import { updateProfileAvatar } from '@/lib/supabase';
+import { updateProfileAvatar, updateProfileUsername } from '@/lib/supabase';
 import { getStudentMetrics, type StudentMetrics } from '@/lib/student-data';
+import InlineSpinner from '@/components/ui/InlineSpinner';
 
 const emptyMetrics: StudentMetrics = {
   points: 0,
   streak: 0,
   wordsCollected: 0,
   expressionsCollected: 0,
+  capsulesCompleted: 0,
 };
 
 const avatarOptions = Array.from({ length: 8 }, (_, index) => ({
   id: index + 1,
-  preferred: `/assets/avatars/${index + 1}.webp`,
+  preferred: `/assets/avatars/${index + 1}.jpg`,
   fallback: `/assets/avatars/${index + 1}.jpg`,
 }));
 
 export default function ProfilePage() {
-  const { profile, refreshProfile } = useAuth();
+  const { profile, user, loading: authLoading, refreshProfile } = useAuth();
+  const studentId = profile?.id ?? user?.id ?? null;
   const [metrics, setMetrics] = useState<StudentMetrics>(emptyMetrics);
   const [selectedAvatar, setSelectedAvatar] = useState<string | null | undefined>(undefined);
+  const [username, setUsername] = useState('');
+  const [savingUsername, setSavingUsername] = useState(false);
   const [savingAvatar, setSavingAvatar] = useState(false);
   const [avatarMessage, setAvatarMessage] = useState<string | null>(null);
   const [avatarError, setAvatarError] = useState<string | null>(null);
@@ -34,23 +39,30 @@ export default function ProfilePage() {
   const activeAvatar = selectedAvatar === undefined ? (profile?.avatar_url ?? null) : selectedAvatar;
 
   useEffect(() => {
-    if (!profile?.id) {
+    setUsername(profile?.username ?? '');
+  }, [profile?.username]);
+
+  useEffect(() => {
+    if (authLoading) {
+      return;
+    }
+    if (!studentId) {
       return;
     }
 
     const loadMetrics = async () => {
-      const nextMetrics = await getStudentMetrics(profile.id);
+      const nextMetrics = await getStudentMetrics(studentId);
       setMetrics(nextMetrics);
     };
     void loadMetrics();
-  }, [profile?.id]);
+  }, [studentId, authLoading]);
 
   const handleSaveAvatar = async () => {
-    if (!profile?.id) return;
+    if (!studentId) return;
     setSavingAvatar(true);
     setAvatarMessage(null);
     setAvatarError(null);
-    const { error } = await updateProfileAvatar(profile.id, activeAvatar);
+    const { error } = await updateProfileAvatar(studentId, activeAvatar);
     if (error) {
       setAvatarError(error.message);
       setSavingAvatar(false);
@@ -59,6 +71,22 @@ export default function ProfilePage() {
     await refreshProfile();
     setAvatarMessage('Avatar updated.');
     setSavingAvatar(false);
+  };
+
+  const handleSaveUsername = async () => {
+    if (!studentId) return;
+    setSavingUsername(true);
+    setAvatarMessage(null);
+    setAvatarError(null);
+    const { error } = await updateProfileUsername(studentId, username);
+    if (error) {
+      setAvatarError(error.message);
+      setSavingUsername(false);
+      return;
+    }
+    await refreshProfile();
+    setAvatarMessage('Username updated.');
+    setSavingUsername(false);
   };
 
   return (
@@ -83,6 +111,36 @@ export default function ProfilePage() {
         <p className="mt-2 text-xs font-semibold text-blue-700">
           {level.pointsToNext === null ? 'You reached max level.' : `${level.pointsToNext} points to Level ${level.level + 1}`}
         </p>
+      </article>
+
+      <article className="mt-5 rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-200 md:mt-6 md:p-6">
+        <h2 className="text-xl font-semibold text-gray-900">Username</h2>
+        <p className="mt-1 text-sm text-gray-600">Choose how your name appears in lists and stream.</p>
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <input
+            type="text"
+            maxLength={32}
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            placeholder="Your username"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm sm:max-w-sm"
+          />
+          <button
+            type="button"
+            onClick={() => void handleSaveUsername()}
+            disabled={savingUsername || username.trim().length < 2}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-blue-400"
+          >
+            {savingUsername ? (
+              <>
+                <InlineSpinner size={16} />
+                Saving...
+              </>
+            ) : (
+              'Save Username'
+            )}
+          </button>
+        </div>
       </article>
 
       <article className="mt-5 rounded-xl bg-white p-4 shadow-sm ring-1 ring-gray-200 md:mt-6 md:p-6">
@@ -123,9 +181,16 @@ export default function ProfilePage() {
             type="button"
             onClick={() => void handleSaveAvatar()}
             disabled={savingAvatar}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-blue-400"
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-blue-400"
           >
-            {savingAvatar ? 'Saving...' : 'Save Avatar'}
+            {savingAvatar ? (
+              <>
+                <InlineSpinner size={16} />
+                Saving...
+              </>
+            ) : (
+              'Save Avatar'
+            )}
           </button>
           <button
             type="button"

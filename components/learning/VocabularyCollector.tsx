@@ -4,19 +4,29 @@ import { BookOpen, ImagePlus, Link, Loader2, Sparkles, Upload } from 'lucide-rea
 import { type ChangeEvent, type FormEvent, useState } from 'react';
 import Image from 'next/image';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { useToast } from '@/components/providers/ToastProvider';
 import { syncStudentBadges } from '@/lib/badges-service';
 import { scoreContextUsage, type ContextScoreResult } from '@/lib/context-score';
+import { createStreamPost } from '@/lib/stream-data';
 import { awardStudentPoints, createStudentExpression, createStudentVocabulary } from '@/lib/student-data';
 import { supabase } from '@/lib/supabase';
+import InlineSpinner from '@/components/ui/InlineSpinner';
 
 type SourceType = 'material' | 'web' | 'manual';
 type EntryType = 'word' | 'expression';
+type VocabularyDifficulty = 'easy' | 'medium' | 'hard';
 
 interface MicroFeedback {
   tip: string;
   question: string;
   options: string[];
   correctAnswer: string;
+}
+
+interface MicroQuestionVariant {
+  question: string;
+  correctAnswer: string;
+  distractors: string[];
 }
 
 const sourceOptions: Array<{ id: SourceType; label: string; icon: typeof Upload }> = [
@@ -32,6 +42,33 @@ interface VocabularyCollectorProps {
 const MICRO_QUIZ_BONUS_POINTS = 3;
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION = 1280;
+const MICRO_LESSON_DISMISS_DELAY_MS = 1600;
+const SAVE_TIMEOUT_MS = 20000;
+
+const shuffleOptions = (values: string[]) => {
+  const next = [...values];
+  for (let index = next.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(Math.random() * (index + 1));
+    const current = next[index];
+    next[index] = next[swapIndex];
+    next[swapIndex] = current;
+  }
+  return next;
+};
+
+const pickRandom = <T,>(values: T[]): T => values[Math.floor(Math.random() * values.length)];
+
+const withTimeout = async <T,>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> => {
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<T>((_, reject) => {
+    timeoutId = setTimeout(() => reject(new Error(message)), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+};
 
 const compressImageFile = async (file: File): Promise<File> => {
   const imageBitmap = await createImageBitmap(file);
@@ -67,37 +104,88 @@ const buildMicroFeedback = (entryType: EntryType, term: string, definition: stri
   const titleCaseTerm = cleanTerm.length > 0 ? cleanTerm : 'this term';
 
   if (entryType === 'word') {
+    const variants: MicroQuestionVariant[] = [
+      {
+        question: `Which sentence uses "${titleCaseTerm}" more naturally?`,
+        correctAnswer: `I used "${titleCaseTerm}" in a full sentence related to ${category.toLowerCase()}.`,
+        distractors: [
+          `I memorize "${titleCaseTerm}" only, no context needed.`,
+          `"${titleCaseTerm}" is useful only in dictionaries.`,
+        ],
+      },
+      {
+        question: `Best next step to remember "${titleCaseTerm}"?`,
+        correctAnswer: `Write one realistic sentence using "${titleCaseTerm}" and review it tomorrow.`,
+        distractors: [
+          `Repeat "${titleCaseTerm}" 20 times without context.`,
+          `Ignore "${titleCaseTerm}" until next month.`,
+        ],
+      },
+      {
+        question: `What helps you master "${titleCaseTerm}" fastest?`,
+        correctAnswer: `Use "${titleCaseTerm}" in speaking and writing within the same day.`,
+        distractors: [
+          `Translate "${titleCaseTerm}" once and never use it.`,
+          `Only look at "${titleCaseTerm}" in a word list.`,
+        ],
+      },
+    ];
+    const selected = pickRandom(variants);
+
     return {
       tip: `Learning tip: Use "${titleCaseTerm}" with a category-specific collocation. In ${category.toLowerCase()}, precise pairings improve fluency.`,
-      question: `Which sentence uses "${titleCaseTerm}" more naturally?`,
-      options: [
-        `I memorize "${titleCaseTerm}" only, no context needed.`,
-        `I used "${titleCaseTerm}" in a full sentence related to ${category.toLowerCase()}.`,
-        `"${titleCaseTerm}" is useful only in dictionaries.`,
-      ],
-      correctAnswer: `I used "${titleCaseTerm}" in a full sentence related to ${category.toLowerCase()}.`,
+      question: selected.question,
+      options: shuffleOptions([selected.correctAnswer, ...selected.distractors]),
+      correctAnswer: selected.correctAnswer,
     };
   }
 
+  const variants: MicroQuestionVariant[] = [
+    {
+      question: `What is the best way to study "${titleCaseTerm}" next?`,
+      correctAnswer: `Use "${titleCaseTerm}" in one spoken and one written context.`,
+      distractors: [
+        `Repeat "${titleCaseTerm}" without context five times.`,
+        `Avoid linking "${titleCaseTerm}" to real situations.`,
+      ],
+    },
+    {
+      question: `How should you practice the expression "${titleCaseTerm}"?`,
+      correctAnswer: `Match "${titleCaseTerm}" to the right tone and situation in a short dialogue.`,
+      distractors: [
+        `Use "${titleCaseTerm}" in random sentences with no meaning.`,
+        `Memorize only a direct translation and stop there.`,
+      ],
+    },
+    {
+      question: `Which approach builds retention for "${titleCaseTerm}"?`,
+      correctAnswer: `Create a mini scenario where "${titleCaseTerm}" sounds natural.`,
+      distractors: [
+        `Study "${titleCaseTerm}" in isolation only.`,
+        `Skip context and focus only on spelling.`,
+      ],
+    },
+  ];
+  const selected = pickRandom(variants);
+
   return {
     tip: `Learning tip: For expressions, match tone and situation. Keep "${titleCaseTerm}" in realistic context, not isolated translation.`,
-    question: `What is the best way to study "${titleCaseTerm}" next?`,
-    options: [
-      `Use "${titleCaseTerm}" in one spoken and one written context.`,
-      `Repeat "${titleCaseTerm}" without context five times.`,
-      `Avoid linking "${titleCaseTerm}" to real situations.`,
-    ],
-    correctAnswer: `Use "${titleCaseTerm}" in one spoken and one written context.`,
+    question: selected.question,
+    options: shuffleOptions([selected.correctAnswer, ...selected.distractors]),
+    correctAnswer: selected.correctAnswer,
   };
 };
 
 export default function VocabularyCollector({ onSaved }: VocabularyCollectorProps) {
   const { profile, user, refreshProfile } = useAuth();
+  const { showToast } = useToast();
   const [sourceType, setSourceType] = useState<SourceType>('material');
   const [entryType, setEntryType] = useState<EntryType>('word');
   const [term, setTerm] = useState('');
   const [category, setCategory] = useState('Business');
+  const [difficulty, setDifficulty] = useState<VocabularyDifficulty>('medium');
   const [definition, setDefinition] = useState('');
+  const [definitionFr, setDefinitionFr] = useState('');
   const [exampleSentence, setExampleSentence] = useState('');
   const [imageUrl, setImageUrl] = useState('');
   const [isUploadingImage, setIsUploadingImage] = useState(false);
@@ -112,6 +200,7 @@ export default function VocabularyCollector({ onSaved }: VocabularyCollectorProp
   const [isAwardingBonus, setIsAwardingBonus] = useState(false);
   const [badgeUnlockMessage, setBadgeUnlockMessage] = useState<string | null>(null);
   const [contextScore, setContextScore] = useState<ContextScoreResult | null>(null);
+  const [aiAssisted, setAiAssisted] = useState(false);
 
   const handleGenerateWithLlama = async () => {
     if (!term.trim()) {
@@ -138,6 +227,7 @@ export default function VocabularyCollector({ onSaved }: VocabularyCollectorProp
 
       const data = (await response.json()) as {
         definition?: string;
+        definitionFr?: string;
         example?: string;
         error?: string;
       };
@@ -147,14 +237,16 @@ export default function VocabularyCollector({ onSaved }: VocabularyCollectorProp
         return;
       }
 
-      if (!data.definition || !data.example) {
+      if (!data.definition || !data.definitionFr || !data.example) {
         setErrorMessage('Model response was incomplete. Try again.');
         return;
       }
 
       setDefinition(data.definition);
+      setDefinitionFr(data.definitionFr);
       setExampleSentence(data.example);
-      setStatusMessage('Definition and example generated with Llama 3.');
+      setAiAssisted(true);
+      setStatusMessage('English + French definition and example generated with Ollama.');
     } catch {
       setErrorMessage('Could not reach generation service. Check model server and try again.');
     } finally {
@@ -264,59 +356,112 @@ export default function VocabularyCollector({ onSaved }: VocabularyCollectorProp
     const savedDefinition = definition;
     const savedCategory = category;
     const savedType = entryType;
+    let baseAwardedPoints = 0;
+    let uniquenessTier: 'unique' | 'near_duplicate' | 'duplicate' = 'unique';
     let dailyHookBonusPoints = 0;
+    let pendingModeration = false;
 
-    if (entryType === 'word') {
-      const { error, dailyHookBonusPoints: hookBonus } = await createStudentVocabulary({
-        studentId,
-        word: term,
-        definition,
-        exampleSentence,
-        category,
-        imageUrl,
-      });
-      if (error) {
-        setErrorMessage(error.message);
-        setIsSubmitting(false);
-        return;
+    try {
+      if (entryType === 'word') {
+        const {
+          error,
+          dailyHookBonusPoints: hookBonus,
+          baseAwardedPoints: basePoints,
+          uniquenessTier: returnedTier,
+          pendingModeration: pendingStatus,
+        } = await withTimeout(
+          createStudentVocabulary({
+            studentId,
+            word: term,
+            definition,
+            definitionFr,
+            exampleSentence,
+            category,
+            imageUrl,
+            aiAssisted,
+            difficulty,
+          }),
+          SAVE_TIMEOUT_MS,
+          'Save request timed out. Please try again.',
+        );
+        if (error) {
+          setErrorMessage(error.message);
+          return;
+        }
+        baseAwardedPoints = basePoints ?? 0;
+        uniquenessTier = returnedTier ?? 'unique';
+        dailyHookBonusPoints = hookBonus ?? 0;
+        pendingModeration = Boolean(pendingStatus);
+      } else {
+        const { error, baseAwardedPoints: basePoints, uniquenessTier: returnedTier, pendingModeration: pendingStatus } = await withTimeout(
+          createStudentExpression({
+            studentId,
+            expression: term,
+            meaning: definition,
+            meaningFr: definitionFr,
+            usageExample: exampleSentence,
+            category,
+            aiAssisted,
+          }),
+          SAVE_TIMEOUT_MS,
+          'Save request timed out. Please try again.',
+        );
+        if (error) {
+          setErrorMessage(error.message);
+          return;
+        }
+        baseAwardedPoints = basePoints ?? 0;
+        uniquenessTier = returnedTier ?? 'unique';
+        pendingModeration = Boolean(pendingStatus);
       }
-      dailyHookBonusPoints = hookBonus ?? 0;
-    } else {
-      const { error } = await createStudentExpression({
-        studentId,
-        expression: term,
-        meaning: definition,
-        usageExample: exampleSentence,
-        category,
-      });
-      if (error) {
-        setErrorMessage(error.message);
-        setIsSubmitting(false);
-        return;
-      }
-    }
 
-    setStatusMessage(
-      savedType === 'word'
-        ? `Word saved to your profile.${dailyHookBonusPoints > 0 ? ` Daily Hook matched (+${dailyHookBonusPoints} bonus points).` : ''}`
-        : 'Expression saved to your profile.',
-    );
-    setMicroFeedback(buildMicroFeedback(savedType, savedTerm, savedDefinition, savedCategory));
-    const contextResult = scoreContextUsage(savedTerm, exampleSentence);
-    setContextScore(contextResult);
-    if (contextResult.bonusPoints > 0) {
-      await awardStudentPoints(studentId, contextResult.bonusPoints);
+      setStatusMessage(null);
+      const toastMessage = pendingModeration
+        ? `${savedType === 'word' ? 'Word' : 'Expression'} submitted for moderation. Points will be awarded after approval.`
+        : savedType === 'word'
+          ? `Word saved${aiAssisted ? ' (AI-assisted)' : ''}.${uniquenessTier === 'duplicate' ? ' +0 base points.' : ` +${baseAwardedPoints} base points.`}${
+              dailyHookBonusPoints > 0 ? ` +${dailyHookBonusPoints} bonus points.` : ''
+            }`
+          : `Expression saved${aiAssisted ? ' (AI-assisted)' : ''}.${uniquenessTier === 'duplicate' ? ' +0 base points.' : ` +${baseAwardedPoints} base points.`}`;
+      showToast(toastMessage, 'success');
+      if (!pendingModeration) {
+        setMicroFeedback(buildMicroFeedback(savedType, savedTerm, savedDefinition, savedCategory));
+        const contextResult = scoreContextUsage(savedTerm, exampleSentence);
+        setContextScore(contextResult);
+        if (contextResult.bonusPoints > 0) {
+          await awardStudentPoints(studentId, contextResult.bonusPoints);
+        }
+
+        const streamBody =
+          savedType === 'word'
+            ? `Added a new vocabulary word: "${savedTerm.trim()}".`
+            : `Added a new expression: "${savedTerm.trim()}".`;
+        const streamResult = await createStreamPost({ authorId: studentId, body: streamBody });
+        if (streamResult.error) {
+          setErrorMessage(`Saved, but stream post failed: ${streamResult.error.message}`);
+          showToast(`Saved, but stream post failed: ${streamResult.error.message}`, 'error');
+        }
+      }
+
+      setTerm('');
+      setDefinition('');
+      setDefinitionFr('');
+      setExampleSentence('');
+      setImageUrl('');
+      setDifficulty('medium');
+      setAiAssisted(false);
+      await applyBadgeSync(studentId);
+      await refreshProfile();
+      if (onSaved) {
+        await onSaved();
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not save entry. Please try again.';
+      setErrorMessage(message);
+      showToast(message, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
-    setTerm('');
-    setDefinition('');
-    setExampleSentence('');
-    setImageUrl('');
-    await applyBadgeSync(studentId);
-    await refreshProfile();
-    if (onSaved) {
-      await onSaved();
-    }
-    setIsSubmitting(false);
   };
 
   const handleQuizAnswer = async (option: string) => {
@@ -343,6 +488,12 @@ export default function VocabularyCollector({ onSaved }: VocabularyCollectorProp
       }
       setIsAwardingBonus(false);
     }
+
+    window.setTimeout(() => {
+      setMicroFeedback(null);
+      setSelectedOption(null);
+      setQuizResult(null);
+    }, MICRO_LESSON_DISMISS_DELAY_MS);
   };
 
   return (
@@ -433,6 +584,20 @@ export default function VocabularyCollector({ onSaved }: VocabularyCollectorProp
               <option>Idiom</option>
             </select>
           </div>
+          {entryType === 'word' && (
+            <div>
+              <label className="mb-2 block text-sm font-medium text-gray-700">Difficulty</label>
+              <select
+                className="w-full rounded-lg border border-gray-300 p-3"
+                value={difficulty}
+                onChange={(event) => setDifficulty(event.target.value as VocabularyDifficulty)}
+              >
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+              </select>
+            </div>
+          )}
         </div>
 
         <div>
@@ -442,11 +607,22 @@ export default function VocabularyCollector({ onSaved }: VocabularyCollectorProp
             disabled={isGenerating || isSubmitting}
             className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm font-semibold text-blue-700 transition hover:bg-blue-100 disabled:cursor-not-allowed disabled:opacity-70"
           >
-            <Sparkles size={16} />
-            {isGenerating ? 'Generating...' : 'Generate with Llama 3'}
+            {isGenerating ? <InlineSpinner size={16} /> : <Sparkles size={16} />}
+            {isGenerating ? 'Generating...' : 'Generate with Ollama'}
           </button>
+          <label className="mt-2 inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+            <input
+              type="checkbox"
+              checked={aiAssisted}
+              onChange={(event) => setAiAssisted(event.target.checked)}
+              className="h-4 w-4 rounded border-slate-300"
+            />
+            This entry used AI assistance (reduced points)
+          </label>
         </div>
 
+        {errorMessage && <p className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{errorMessage}</p>}
+        
         <div>
           <label className="mb-2 block text-sm font-medium text-gray-700">Definition *</label>
           <textarea
@@ -456,6 +632,17 @@ export default function VocabularyCollector({ onSaved }: VocabularyCollectorProp
             rows={2}
             placeholder="Clear definition in English..."
             required
+          />
+        </div>
+
+        <div>
+          <label className="mb-2 block text-sm font-medium text-gray-700">Définition en français (optionnel)</label>
+          <textarea
+            value={definitionFr}
+            onChange={(event) => setDefinitionFr(event.target.value)}
+            className="w-full rounded-lg border border-gray-300 p-3"
+            rows={2}
+            placeholder="Définition claire en français..."
           />
         </div>
 
@@ -578,10 +765,17 @@ export default function VocabularyCollector({ onSaved }: VocabularyCollectorProp
         <div className="flex flex-col gap-2 sm:flex-row sm:gap-3">
           <button
             type="submit"
-            className="rounded-lg bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-400"
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-6 py-3 font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-400"
             disabled={isSubmitting}
           >
-            {isSubmitting ? 'Saving...' : 'Collect and Earn Points'}
+            {isSubmitting ? (
+              <>
+                <InlineSpinner size={16} />
+                Saving...
+              </>
+            ) : (
+              'Collect and Earn Points'
+            )}
           </button>
           <button
             type="button"

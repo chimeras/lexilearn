@@ -6,9 +6,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { getDueReviewItems, submitReviewRating } from '@/lib/review-data';
 import type { ReviewItem, StudentBadge } from '@/types';
+import InlineSpinner from '@/components/ui/InlineSpinner';
 
 export default function ReviewPage() {
-  const { profile, refreshProfile } = useAuth();
+  const { profile, user, loading: authLoading, refreshProfile } = useAuth();
+  const studentId = profile?.id ?? user?.id ?? null;
   const [loading, setLoading] = useState(true);
   const [queue, setQueue] = useState<ReviewItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
@@ -18,13 +20,16 @@ export default function ReviewPage() {
   const current = useMemo(() => queue[0] ?? null, [queue]);
 
   const loadQueue = async () => {
-    if (!profile?.id) {
+    if (authLoading) {
+      return;
+    }
+    if (!studentId) {
       setQueue([]);
       setLoading(false);
       return;
     }
     setLoading(true);
-    const { data } = await getDueReviewItems(profile.id, 30);
+    const { data } = await getDueReviewItems(studentId, 30);
     setQueue(data);
     setLoading(false);
   };
@@ -32,21 +37,21 @@ export default function ReviewPage() {
   useEffect(() => {
     void loadQueue();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.id]);
+  }, [studentId, authLoading]);
 
   useEffect(() => {
     setIsFlipped(false);
   }, [current?.id]);
 
   const onRate = async (rating: 'easy' | 'hard') => {
-    if (!profile?.id || !current || submitting) {
+    if (!studentId || !current || submitting) {
       return;
     }
     setSubmitting(true);
     setFeedback(null);
     setBadgeMessage(null);
 
-    const { error, unlockedBadges } = await submitReviewRating(profile.id, current, rating);
+    const { error, unlockedBadges } = await submitReviewRating(studentId, current, rating);
     if (error) {
       setFeedback(error.message);
       setSubmitting(false);
@@ -80,7 +85,30 @@ export default function ReviewPage() {
       </div>
 
       {loading ? (
-        <div className="rounded-xl bg-white p-4 text-sm text-gray-600 shadow-sm">Loading your review queue...</div>
+        <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-white p-4 shadow-sm md:p-5">
+          <div className="absolute -right-12 -top-10 h-28 w-28 rounded-full bg-indigo-100/70 blur-2xl" />
+          <div className="absolute -bottom-14 -left-10 h-32 w-32 rounded-full bg-cyan-100/70 blur-2xl" />
+          <div className="relative flex items-center gap-3">
+            <svg viewBox="0 0 64 64" className="h-12 w-12 shrink-0">
+              <circle cx="32" cy="32" r="22" fill="none" stroke="#e0e7ff" strokeWidth="6" />
+              <circle
+                cx="32"
+                cy="32"
+                r="22"
+                fill="none"
+                stroke="#4f46e5"
+                strokeWidth="6"
+                strokeLinecap="round"
+                strokeDasharray="72 72"
+                className="origin-center animate-spin"
+              />
+            </svg>
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Loading your review queue</p>
+              <p className="text-xs text-slate-600">Preparing due cards and repetition schedule...</p>
+            </div>
+          </div>
+        </div>
       ) : !current ? (
         <div className="rounded-2xl border border-emerald-100 bg-white p-6 text-center shadow-sm">
           <CheckCircle2 className="mx-auto text-emerald-600" size={28} />
@@ -138,16 +166,32 @@ export default function ReviewPage() {
               disabled={submitting || !isFlipped}
               className="flex items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-800 hover:bg-amber-100 disabled:opacity-60"
             >
-              <RotateCcw size={16} />
-              Need Practice (+2)
+              {submitting ? (
+                <>
+                  <InlineSpinner size={16} />
+                  Submitting...
+                </>
+              ) : (
+                <>
+                  <RotateCcw size={16} />
+                  Need Practice (+2)
+                </>
+              )}
             </button>
             <button
               type="button"
               onClick={() => void onRate('easy')}
               disabled={submitting || !isFlipped}
-              className="rounded-lg bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-3 text-sm font-semibold text-white hover:from-blue-700 hover:to-cyan-600 disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-500 px-4 py-3 text-sm font-semibold text-white hover:from-blue-700 hover:to-cyan-600 disabled:opacity-60"
             >
-              I Got It (+6)
+              {submitting ? (
+                <>
+                  <InlineSpinner size={16} />
+                  Submitting...
+                </>
+              ) : (
+                'I Got It (+6)'
+              )}
             </button>
           </div>
           {!isFlipped && (

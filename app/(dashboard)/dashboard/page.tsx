@@ -1,6 +1,6 @@
 'use client';
 
-import { BookOpen, Brain, CircleCheckBig, Flame, Plus, Sparkles, Target, Trophy } from 'lucide-react';
+import { BookOpen, Brain, CircleCheckBig, Flame, Plus, Sparkles, Target, Trophy, GraduationCap } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -15,20 +15,25 @@ import { getLevelInfo } from '@/lib/levels';
 import { getDueReviewCount, getReviewsCompletedTodayCount } from '@/lib/review-data';
 import { getStudentMetrics, type StudentMetrics } from '@/lib/student-data';
 import type { DailyChallenge, StudentBadge, TeacherBoost } from '@/types';
-
+ 
 const ProgressChart = dynamic(() => import('@/components/dashboard/ProgressChart'), {
   ssr: false,
 });
-
+ 
 const emptyMetrics: StudentMetrics = {
   points: 0,
   streak: 0,
   wordsCollected: 0,
   expressionsCollected: 0,
+  capsulesCompleted: 0,
 };
-
+ 
 export default function DashboardPage() {
-  const { profile } = useAuth();
+  const { profile, user, loading: authLoading } = useAuth();
+  const studentId = profile?.id ?? user?.id ?? null;
+  const [reloadKey, setReloadKey] = useState(0);
+  const [dashboardLoading, setDashboardLoading] = useState(true);
+  const [dashboardError, setDashboardError] = useState<string | null>(null);
   const [metrics, setMetrics] = useState<StudentMetrics>(emptyMetrics);
   const [badges, setBadges] = useState<StudentBadge[]>([]);
   const [dailyChallenge, setDailyChallenge] = useState<DailyChallenge | null>(null);
@@ -58,7 +63,7 @@ export default function DashboardPage() {
         minute: '2-digit',
       })
     : null;
-
+ 
   if (reviewsDue > 0) {
     fastTips.push(`Complete ${reviewsDue} review${reviewsDue === 1 ? '' : 's'} due now for quick points.`);
   }
@@ -72,48 +77,133 @@ export default function DashboardPage() {
   if (level.pointsToNext !== null) {
     fastTips.push(`${level.pointsToNext} points to reach Level ${level.level + 1}.`);
   }
-
+ 
   useEffect(() => {
-    if (!profile?.id) {
+    if (authLoading) {
       return;
     }
+    if (!studentId) {
+      setDashboardLoading(false);
+      setDashboardError('Session not ready. Please reload the page.');
+      return;
+    }
+ 
     const loadDashboardData = async () => {
-      const nextMetrics = await getStudentMetrics(profile.id);
-      const [challenge, quests, dueCountResult, completedTodayResult, boostResult] = await Promise.all([
-        getTodayDailyChallenge(),
-        getWeeklyQuestProgress(profile.id, nextMetrics),
-        getDueReviewCount(profile.id),
-        getReviewsCompletedTodayCount(profile.id),
-        getActiveBoost(),
-      ]);
-      const badgeSync = await syncStudentBadges(profile.id, nextMetrics);
-      const metricsWithBadgeRewards =
-        badgeSync.unlockedBadges.length > 0 ? await getStudentMetrics(profile.id) : nextMetrics;
-      const currentLevelInfo = getLevelInfo(metricsWithBadgeRewards.points);
-      if (typeof window !== 'undefined') {
-        const key = `lexikeep:last_level:${profile.id}`;
-        const previousLevelRaw = window.localStorage.getItem(key);
-        const previousLevel = previousLevelRaw ? Number(previousLevelRaw) : null;
-        if (previousLevel !== null && currentLevelInfo.level > previousLevel) {
-          setLevelUpInfo({ level: currentLevelInfo.level, title: currentLevelInfo.title });
+      setDashboardLoading(true);
+      setDashboardError(null);
+      try {
+        const nextMetrics = await getStudentMetrics(studentId);
+        const [challenge, quests, dueCountResult, completedTodayResult, boostResult] = await Promise.all([
+          getTodayDailyChallenge(),
+          getWeeklyQuestProgress(studentId, nextMetrics),
+          getDueReviewCount(studentId),
+          getReviewsCompletedTodayCount(studentId),
+          getActiveBoost(),
+        ]);
+        const badgeSync = await syncStudentBadges(studentId, nextMetrics);
+        const metricsWithBadgeRewards =
+          badgeSync.unlockedBadges.length > 0 ? await getStudentMetrics(studentId) : nextMetrics;
+        const currentLevelInfo = getLevelInfo(metricsWithBadgeRewards.points);
+        if (typeof window !== 'undefined') {
+          const key = `lexikeep:last_level:${studentId}`;
+          const previousLevelRaw = window.localStorage.getItem(key);
+          const previousLevel = previousLevelRaw ? Number(previousLevelRaw) : null;
+          if (previousLevel !== null && currentLevelInfo.level > previousLevel) {
+            setLevelUpInfo({ level: currentLevelInfo.level, title: currentLevelInfo.title });
+          }
+          window.localStorage.setItem(key, String(currentLevelInfo.level));
         }
-        window.localStorage.setItem(key, String(currentLevelInfo.level));
+        setMetrics(metricsWithBadgeRewards);
+        setBadges(badgeSync.badges);
+        setDailyChallenge(challenge);
+        setReviewsDue(dueCountResult.count);
+        setReviewsCompletedToday(completedTodayResult.count);
+        setActiveBoost(boostResult.data);
+        setQuestProgress(
+          badgeSync.unlockedBadges.length > 0
+            ? await getWeeklyQuestProgress(studentId, metricsWithBadgeRewards)
+            : quests,
+        );
+      } catch {
+        setDashboardError('Could not load dashboard data. Pull to refresh or retry.');
+      } finally {
+        setDashboardLoading(false);
       }
-      setMetrics(metricsWithBadgeRewards);
-      setBadges(badgeSync.badges);
-      setDailyChallenge(challenge);
-      setReviewsDue(dueCountResult.count);
-      setReviewsCompletedToday(completedTodayResult.count);
-      setActiveBoost(boostResult.data);
-      setQuestProgress(
-        badgeSync.unlockedBadges.length > 0
-          ? await getWeeklyQuestProgress(profile.id, metricsWithBadgeRewards)
-          : quests,
-      );
     };
     void loadDashboardData();
-  }, [profile?.id]);
-
+  }, [studentId, reloadKey, authLoading]);
+ 
+  if (dashboardLoading) {
+    return (
+      <section className="mx-auto grid max-w-6xl gap-4 px-4 pb-32 pt-5 md:px-6 md:pb-8 md:pt-8">
+        <div className="relative overflow-hidden rounded-3xl border border-blue-100 bg-white p-5 shadow-sm">
+          <div className="absolute -right-16 -top-16 h-40 w-40 rounded-full bg-blue-100/60 blur-2xl" />
+          <div className="absolute -bottom-20 -left-16 h-44 w-44 rounded-full bg-cyan-100/70 blur-2xl" />
+ 
+          <div className="relative flex flex-col items-center gap-4 text-center sm:flex-row sm:items-center sm:justify-start sm:text-left">
+            <svg
+              viewBox="0 0 120 120"
+              className="h-20 w-20 shrink-0"
+              role="img"
+              aria-label="Loading dashboard"
+            >
+              <defs>
+                <linearGradient id="dashLoaderRing" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stopColor="#2563eb" />
+                  <stop offset="100%" stopColor="#06b6d4" />
+                </linearGradient>
+              </defs>
+              <circle cx="60" cy="60" r="44" fill="none" stroke="#dbeafe" strokeWidth="10" />
+              <circle
+                cx="60"
+                cy="60"
+                r="44"
+                fill="none"
+                stroke="url(#dashLoaderRing)"
+                strokeWidth="10"
+                strokeLinecap="round"
+                strokeDasharray="160 120"
+                className="origin-center animate-spin"
+              />
+              <g className="animate-pulse">
+                <circle cx="60" cy="44" r="5" fill="#2563eb" />
+                <circle cx="44" cy="66" r="5" fill="#06b6d4" />
+                <circle cx="76" cy="66" r="5" fill="#38bdf8" />
+              </g>
+            </svg>
+ 
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Preparing your dashboard</p>
+              <p className="mt-1 text-sm text-slate-600">
+                Loading progress, quests, and leaderboard data...
+              </p>
+              <div className="mt-3 h-2 w-56 overflow-hidden rounded-full bg-slate-100">
+                <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-blue-600 to-cyan-500" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  }
+ 
+  if (dashboardError) {
+    return (
+      <section className="mx-auto grid max-w-6xl gap-4 px-4 pb-32 pt-5 md:px-6 md:pb-8 md:pt-8">
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700">
+          <p>{dashboardError}</p>
+          <button
+            type="button"
+            onClick={() => setReloadKey((current) => current + 1)}
+            className="mt-3 rounded-md bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white"
+          >
+            Retry
+          </button>
+        </div>
+      </section>
+    );
+  }
+ 
   return (
     <section className="student-shell mx-auto grid max-w-6xl gap-5 px-4 pb-32 pt-5 md:gap-6 md:px-6 md:pb-8 md:pt-8">
       <div className="float-in relative overflow-hidden rounded-3xl bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400 p-5 text-white shadow-lg shadow-blue-200">
@@ -169,7 +259,7 @@ export default function DashboardPage() {
           </div>
         )}
       </div>
-
+ 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <StatsCard title="Words Collected" value={metrics.wordsCollected} icon={<BookOpen className="text-white" />} />
         <StatsCard title="Expressions" value={metrics.expressionsCollected} icon={<Sparkles className="text-white" />} />
@@ -177,6 +267,7 @@ export default function DashboardPage() {
         <StatsCard title="Leaderboard Points" value={metrics.points} icon={<Trophy className="text-white" />} />
         <StatsCard title="Reviews Due" value={reviewsDue} icon={<Brain className="text-white" />} />
         <StatsCard title="Reviewed Today" value={reviewsCompletedToday} icon={<CircleCheckBig className="text-white" />} />
+        <StatsCard title="Capsules Passed" value={metrics.capsulesCompleted} icon={<GraduationCap className="text-white" />} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">

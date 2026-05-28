@@ -1,8 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
-import { getDashboardRoute } from '@/lib/auth';
 
-const PUBLIC_PATHS = ['/', '/login', '/register'];
+const PUBLIC_PATHS = ['/', '/login', '/register', '/auth/callback'];
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({
@@ -46,10 +45,9 @@ export async function proxy(request: NextRequest) {
 
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle();
   const role = profile?.role ?? 'student';
-  const dashboardRoute = getDashboardRoute(role);
 
   if (isPublic) {
-    return NextResponse.redirect(new URL(dashboardRoute, request.url));
+    return response;
   }
 
   if (pathname.startsWith('/admin') && role === 'student') {
@@ -60,5 +58,7 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)'],
+  matcher: [
+    '/((?!_next/static|_next/image|favicon.ico|manifest.webmanifest|site.webmanifest|robots.txt|sitemap.xml|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|webmanifest|txt|xml)$).*)',
+  ],
 };

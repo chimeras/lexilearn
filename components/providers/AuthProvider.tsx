@@ -3,6 +3,7 @@
 import type { Session, User } from '@supabase/supabase-js';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { getProfileById, signOut, supabase, upsertProfile } from '@/lib/supabase';
+import { publishJoinPostIfMissing } from '@/lib/stream-data';
 import type { Profile } from '@/types';
 
 interface AuthContextValue {
@@ -24,18 +25,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<Profile | null>(null);
 
   const ensureProfile = async (targetUser: User) => {
-    const { data: existingProfile } = await getProfileById(targetUser.id);
-    if (existingProfile) {
-      return existingProfile;
+    try {
+      const { data: existingProfile } = await getProfileById(targetUser.id);
+      if (existingProfile) {
+        return existingProfile;
+      }
+
+      const fallbackUsername =
+        (typeof targetUser.user_metadata?.username === 'string' && targetUser.user_metadata.username.trim()) ||
+        targetUser.email?.split('@')[0] ||
+        `student-${targetUser.id.slice(0, 8)}`;
+
+      const { data: createdProfile } = await upsertProfile(targetUser.id, fallbackUsername, 'student');
+      if (createdProfile) {
+        await publishJoinPostIfMissing({
+          userId: targetUser.id,
+          username: createdProfile.username ?? fallbackUsername,
+        });
+      }
+      return createdProfile;
+    } catch {
+      return null;
     }
-
-    const fallbackUsername =
-      (typeof targetUser.user_metadata?.username === 'string' && targetUser.user_metadata.username.trim()) ||
-      targetUser.email?.split('@')[0] ||
-      `student-${targetUser.id.slice(0, 8)}`;
-
-    const { data: createdProfile } = await upsertProfile(targetUser.id, fallbackUsername, 'student');
-    return createdProfile;
   };
 
   const refreshProfile = async () => {
@@ -51,26 +62,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let mounted = true;
 
     const bootstrap = async () => {
-      const { data } = await supabase.auth.getSession();
-      if (!mounted) {
-        return;
-      }
-
-      const nextSession = data.session;
-      setSession(nextSession);
-      setUser(nextSession?.user ?? null);
-
-      if (nextSession?.user) {
-        const profileData = await ensureProfile(nextSession.user);
-        if (mounted) {
-          setProfile(profileData);
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (!mounted) {
+          return;
         }
-      } else {
-        setProfile(null);
-      }
 
-      if (mounted) {
+        const nextSession = data.session;
+        setSession(nextSession);
+        setUser(nextSession?.user ?? null);
         setLoading(false);
+
+        if (nextSession?.user) {
+          void ensureProfile(nextSession.user).then((profileData) => {
+            if (mounted) {
+              setProfile(profileData);
+            }
+          });
+        } else {
+          setProfile(null);
+        }
+      } catch {
+        if (mounted) {
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          setLoading(false);
+        }
       }
     };
 
@@ -84,18 +102,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setSession(nextSession);
       setUser(nextSession?.user ?? null);
+      setLoading(false);
 
       if (nextSession?.user) {
-        const profileData = await ensureProfile(nextSession.user);
-        if (mounted) {
-          setProfile(profileData);
-        }
+        void ensureProfile(nextSession.user).then((profileData) => {
+          if (mounted) {
+            setProfile(profileData);
+          }
+        });
       } else {
         setProfile(null);
-      }
-
-      if (mounted) {
-        setLoading(false);
       }
     });
 

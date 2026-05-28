@@ -5,6 +5,7 @@ export interface Profile {
   points: number;
   streak: number;
   avatar_url: string | null;
+  requires_moderation: boolean;
   created_at: string;
 }
 
@@ -14,33 +15,67 @@ export interface Material {
   description: string | null;
   content_url: string | null;
   teacher_id: string | null;
+  class_id: string | null;
   tags: string[] | null;
   created_at: string;
+  class?: Pick<Classroom, 'id' | 'name'> | null;
+}
+
+export interface Classroom {
+  id: string;
+  name: string;
+  description: string | null;
+  teacher_id: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface ClassMembership {
+  id: string;
+  class_id: string;
+  student_id: string;
+  joined_at: string;
 }
 
 export interface Vocabulary {
   id: string;
   word: string;
+  normalized_word: string | null;
   definition: string;
+  definition_fr: string | null;
   example_sentence: string | null;
   image_url: string | null;
   student_id: string | null;
   material_id: string | null;
+  ai_assisted: boolean;
+  ai_provider: string | null;
   difficulty: 'easy' | 'medium' | 'hard';
   category: string | null;
   tags: string[];
   status: 'new' | 'learning' | 'mastered';
+  moderation_status: 'pending' | 'approved' | 'rejected';
+  moderated_at: string | null;
+  moderated_by: string | null;
+  moderation_reason: string | null;
   created_at: string;
 }
 
 export interface Expression {
   id: string;
   expression: string;
+  normalized_expression: string | null;
   meaning: string;
+  meaning_fr: string | null;
   context: string | null;
   student_id: string | null;
   material_id: string | null;
+  ai_assisted: boolean;
+  ai_provider: string | null;
   usage_example: string | null;
+  moderation_status: 'pending' | 'approved' | 'rejected';
+  moderated_at: string | null;
+  moderated_by: string | null;
+  moderation_reason: string | null;
   created_at: string;
 }
 
@@ -206,3 +241,128 @@ export interface DailyChallengeClaim {
   points_awarded: number;
   created_at: string;
 }
+
+export interface StreamPostLike {
+  id: string;
+  post_id: string;
+  user_id: string;
+  created_at: string;
+}
+
+export interface StreamPostComment {
+  id: string;
+  post_id: string;
+  user_id: string;
+  comment: string;
+  created_at: string;
+  author?: Pick<Profile, 'id' | 'username' | 'avatar_url'> | null;
+}
+
+export interface StreamPost {
+  id: string;
+  author_id: string;
+  body: string;
+  created_at: string;
+  author?: Pick<Profile, 'id' | 'username' | 'avatar_url'> | null;
+  likes?: StreamPostLike[];
+  comments?: StreamPostComment[];
+}
+
+export interface StreamMutedUser {
+  id: string;
+  username: string;
+}
+
+export type LibraryResourceType = 'book' | 'article' | 'website';
+
+export interface LibraryResource {
+  id: string;
+  title: string;
+  description: string | null;
+  resource_type: LibraryResourceType;
+  url: string;
+  downloadable: boolean;
+  tags: string[] | null;
+  created_by: string | null;
+  created_at: string;
+}
+
+export type CapsuleMediaType = 'image' | 'video' | 'document' | 'audio';
+export type CapsuleQuestionType = 'mcq' | 'fill_blank' | 'true_false';
+
+export interface EducationCapsule {
+  id: string;
+  title: string;
+  topic: string;
+  description: string | null;
+  media_type: CapsuleMediaType;
+  media_url: string;
+  content_text: string;
+  reward_points: number;
+  is_published: boolean;
+  created_by: string;
+  created_at: string;
+}
+
+export interface CapsuleQuizQuestion {
+  id: string;
+  capsule_id: string;
+  question_text: string;
+  question_type: CapsuleQuestionType;
+  options: string[] | null;
+  correct_option_index: number | null;
+  correct_answer: string | null;
+  order_index: number;
+}
+
+export interface CapsuleClassAssignment {
+  id: string;
+  capsule_id: string;
+  class_id: string;
+  assigned_at: string;
+}
+
+export interface CapsuleStudentAssignment {
+  id: string;
+  capsule_id: string;
+  student_id: string;
+  assigned_at: string;
+}
+
+export interface CapsuleCompletion {
+  id: string;
+  capsule_id: string;
+  student_id: string;
+  score: number;
+  total_questions: number;
+  passed: boolean;
+  points_awarded: number;
+  completed_at: string;
+}
+
+export type NotificationType = 'announcement' | 'moderation' | 'badge' | 'capsule' | 'message' | 'system';
+
+export interface Notification {
+  id: string;
+  recipient_id: string;
+  sender_id: string | null;
+  type: NotificationType;
+  title: string;
+  body: string;
+  link: string | null;
+  is_read: boolean;
+  created_at: string;
+  sender?: Pick<Profile, 'id' | 'username' | 'avatar_url' | 'role'> | null;
+}
+
+export interface Message {
+  id: string;
+  sender_id: string;
+  recipient_id: string;
+  body: string;
+  is_read: boolean;
+  created_at: string;
+  sender?: Pick<Profile, 'id' | 'username' | 'avatar_url' | 'role'> | null;
+  recipient?: Pick<Profile, 'id' | 'username' | 'avatar_url' | 'role'> | null;
+}
+
